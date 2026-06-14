@@ -3,9 +3,9 @@
 // Derived data (cycles, KPIs, risk) is memoized off the raw trades.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { NewTrade, PriceMap, Trade, WheelhouseData } from "./types";
+import { NewTrade, OptionTrade, PriceMap, Trade, WheelhouseData } from "./types";
 import { loadData, saveData, uid } from "./storage";
-import { assignmentRisks, buildCycles, computeKpis, premiumByDay, premiumByMonth } from "./engine";
+import { assignmentRisks, buildCycles, computeKpis, premiumByDay, premiumByMonth, totalEdge } from "./engine";
 
 interface Ctx {
   loaded: boolean;
@@ -14,6 +14,7 @@ interface Ctx {
   addTrade: (t: NewTrade) => void;
   updateTrade: (t: Trade) => void;
   removeTrade: (id: string) => void;
+  rollOption: (oldId: string, closeCost: number, closeDate: string, newOption: Omit<OptionTrade, "id">) => void;
   setPrice: (ticker: string, price: number | null) => void;
   replaceAll: (data: WheelhouseData) => void;
   importTrades: (rows: NewTrade[]) => number;
@@ -24,6 +25,7 @@ interface Ctx {
   risks: ReturnType<typeof assignmentRisks>;
   monthlyPremium: ReturnType<typeof premiumByMonth>;
   dailyPremium: ReturnType<typeof premiumByDay>;
+  edge: ReturnType<typeof totalEdge>;
   tickers: string[];
 }
 
@@ -62,6 +64,23 @@ export function WheelhouseProvider({ children }: { children: React.ReactNode }) 
     setTrades((prev) => prev.filter((x) => x.id !== id));
   }, []);
 
+  // Roll: close the old leg (buy-to-close) and open the new one, linked both ways
+  // so the engine keeps them in a single continuous cycle.
+  const rollOption = useCallback(
+    (oldId: string, closeCost: number, closeDate: string, newOption: Omit<OptionTrade, "id">) => {
+      setTrades((prev) => {
+        const newId = uid();
+        const updated = prev.map((t) =>
+          t.id === oldId && t.type === "option"
+            ? { ...t, outcome: "closed" as const, closeDate, closeCost, rolledToId: newId }
+            : t
+        );
+        return [...updated, { ...newOption, id: newId, rolledFromId: oldId } as Trade];
+      });
+    },
+    []
+  );
+
   const setPrice = useCallback((ticker: string, price: number | null) => {
     setPrices((prev) => {
       const next = { ...prev };
@@ -91,6 +110,7 @@ export function WheelhouseProvider({ children }: { children: React.ReactNode }) 
   const risks = useMemo(() => assignmentRisks(trades, prices), [trades, prices]);
   const monthlyPremium = useMemo(() => premiumByMonth(trades), [trades]);
   const dailyPremium = useMemo(() => premiumByDay(trades), [trades]);
+  const edge = useMemo(() => totalEdge(cycles, trades, prices), [cycles, trades, prices]);
   const tickers = useMemo(
     () => [...new Set(trades.map((t) => t.ticker))].sort(),
     [trades]
@@ -98,8 +118,8 @@ export function WheelhouseProvider({ children }: { children: React.ReactNode }) 
 
   const value: Ctx = {
     loaded, trades, prices,
-    addTrade, updateTrade, removeTrade, setPrice, replaceAll, importTrades, clearAll,
-    cycles, kpis, risks, monthlyPremium, dailyPremium, tickers,
+    addTrade, updateTrade, removeTrade, rollOption, setPrice, replaceAll, importTrades, clearAll,
+    cycles, kpis, risks, monthlyPremium, dailyPremium, edge, tickers,
   };
 
   return <WheelhouseContext.Provider value={value}>{children}</WheelhouseContext.Provider>;

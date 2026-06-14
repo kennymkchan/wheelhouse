@@ -7,6 +7,7 @@
 
 import {
   AssignmentRisk,
+  Benchmark,
   Cycle,
   Kpis,
   OptionTrade,
@@ -40,6 +41,7 @@ type Ev = {
   tradeId: string;
   apply: (s: WalkState) => void;
   opens: boolean; // can start a new cycle from flat
+  rollTo?: string; // close event of a roll → the id of the leg it became
 };
 
 interface WalkState {
@@ -74,6 +76,7 @@ function pushOption(events: Ev[], o: OptionTrade, seq0: number) {
       seq: seq0 + 0.5,
       tradeId: o.id,
       opens: false,
+      rollTo: o.rolledToId,
       apply: (s) => {
         s.openContracts -= o.contracts;
         s.putCollateral -= collateral;
@@ -157,6 +160,10 @@ export function buildCycles(trades: Trade[], prices: PriceMap = {}): Cycle[] {
     let cycleTrades = new Set<string>();
     let startDate = "";
     let n = 0;
+    // A roll momentarily goes flat (buy-to-close then sell-to-open). Don't let the
+    // cycle end in that gap: hold it open until the roll's new leg has opened.
+    const openedIds = new Set<string>();
+    const pendingRolls = new Set<string>();
 
     const flush = (endDate?: string) => {
       if (cycleTrades.size === 0) return;
@@ -172,10 +179,12 @@ export function buildCycles(trades: Trade[], prices: PriceMap = {}): Cycle[] {
       const wasFlat = cycleTrades.size === 0;
       if (wasFlat && ev.opens) startDate = ev.date;
       cycleTrades.add(ev.tradeId);
+      if (ev.opens) { openedIds.add(ev.tradeId); pendingRolls.delete(ev.tradeId); }
+      if (ev.rollTo && !openedIds.has(ev.rollTo)) pendingRolls.add(ev.rollTo);
       ev.apply(state);
       state.peakCapital = Math.max(state.peakCapital, state.putCollateral + state.shareCost);
       const flat = Math.abs(state.shares) < EPS && state.openContracts <= 0;
-      if (flat) flush(ev.date);
+      if (flat && pendingRolls.size === 0) flush(ev.date);
     }
     flush(); // trailing active cycle
   }
@@ -349,6 +358,143 @@ export function premiumByDay(trades: Trade[]): Map<string, number> {
     map.set(o.openDate, (map.get(o.openDate) ?? 0) + legNetPremium(o));
   }
   return map;
+}
+
+// ---- per-position analytics ----------------------------------------------
+
+// Breakeven on a put (effective purchase price) or the effective sale price on a
+// call — both measured from the net premium per share.
+export function breakeven(o: OptionTrade): number {
+  const perShare = legNetPremium(o) / (100 * o.contracts);
+  return o.kind === "put" ? o.strike - perShare : o.strike + perShare;
+}
+
+// If the shares in an active cycle get called away at the open call's strike,
+// what's the total cycle profit? (premium kept + capital gain on the shares)
+export function profitIfCalled(cycle: Cycle, trades: Trade[]): { strike: number; pnl: number } | null {
+  if (cycle.sharesHeld <= 0) return null;
+  const openCalls = cycle.tradeIds
+    .map((id) => trades.find((t) => t.id === id))
+    .filter((t): t is OptionTrade => !!t && t.type === "option" && t.kind === "call" && t.outcome === "open");
+  if (!openCalls.length) return null;
+  const call = openCalls.reduce((a, b) => (b.contracts > a.contracts ? b : a));
+  const pnl = cycle.premiumCollected + call.strike * cycle.sharesHeld - cycle.shareCostHeld;
+  return { strike: call.strike, pnl: round2(pnl) };
+}
+
+// "What if you'd just bought the shares at the strike and held?" Entry ≈ the first
+// put strike (or first share purchase); exit = the realized disposal price, or the
+// current price you've entered. Null when there's nothing to mark the exit against.
+export function cycleBenchmark(cycle: Cycle, trades: Trade[], prices: PriceMap): Benchmark | null {
+  const legs = cycle.tradeIds.map((id) => trades.find((t) => t.id === id)).filter(Boolean) as Trade[];
+
+  let entryPrice = 0;
+  const firstBuy = legs.find((t): t is StockTrade => t.type === "stock" && t.side === "buy");
+  if (firstBuy) entryPrice = firstBuy.price;
+  else {
+    const firstPut = legs.find((t): t is OptionTrade => t.type === "option" && t.kind === "put");
+    const firstOpt = firstPut ?? legs.find((t): t is OptionTrade => t.type === "option");
+    if (firstOpt) entryPrice = firstOpt.strike;
+  }
+  if (!entryPrice) return null;
+
+  let exitPrice = 0;
+  let exitIsLive = false;
+  const disposals = legs.filter(
+    (t) => (t.type === "stock" && t.side === "sell") || (t.type === "option" && t.kind === "call" && t.outcome === "assigned")
+  );
+  const last = disposals[disposals.length - 1];
+  if (cycle.status === "closed" && last) {
+    exitPrice = last.type === "stock" ? last.price : (last as OptionTrade).strike;
+  } else if (prices[cycle.ticker] != null) {
+    exitPrice = prices[cycle.ticker];
+    exitIsLive = true;
+  }
+  if (!exitPrice) return null;
+
+  const shares = cycle.capitalDeployed / entryPrice;
+  const buyHoldPnL = shares * (exitPrice - entryPrice);
+  const wheelPnL = cycle.realizedPnL + (cycle.unrealizedPnL ?? 0);
+  return {
+    entryPrice: round2(entryPrice),
+    exitPrice: round2(exitPrice),
+    shares: Math.round(shares),
+    buyHoldPnL: round2(buyHoldPnL),
+    wheelPnL: round2(wheelPnL),
+    edge: round2(wheelPnL - buyHoldPnL),
+    exitIsLive,
+  };
+}
+
+// Total edge over buy-and-hold across every cycle we can benchmark.
+export function totalEdge(cycles: Cycle[], trades: Trade[], prices: PriceMap): { edge: number; counted: number } {
+  let edge = 0;
+  let counted = 0;
+  for (const c of cycles) {
+    const b = cycleBenchmark(c, trades, prices);
+    if (b) { edge += b.edge; counted++; }
+  }
+  return { edge: round2(edge), counted };
+}
+
+// ---- year in review ("Wheel Wrapped") ------------------------------------
+
+export interface WrappedStats {
+  year: number;
+  premium: number;
+  realizedPnL: number;
+  tradesCount: number;
+  cyclesClosed: number;
+  winRate: number;
+  bestCycle?: { ticker: string; annualized: number };
+  avgDaysInTrade: number;
+  topTicker?: { ticker: string; premium: number };
+  busiestMonth?: string; // yyyy-mm
+}
+
+export function wrappedYears(trades: Trade[]): number[] {
+  const ys = new Set<number>();
+  for (const o of trades.filter(isOption)) ys.add(Number(o.openDate.slice(0, 4)));
+  return [...ys].sort((a, b) => b - a);
+}
+
+export function wrappedStats(trades: Trade[], cycles: Cycle[], year: number): WrappedStats {
+  const ys = String(year);
+  const opts = trades.filter(isOption).filter((o) => o.openDate.startsWith(ys));
+  const yearTrades = trades.filter((t) => (t.type === "option" ? t.openDate : t.date).startsWith(ys));
+
+  const premium = opts.reduce((a, o) => a + legNetPremium(o), 0);
+  const resolved = opts.filter((o) => o.outcome !== "open");
+  const winRate = resolved.length ? resolved.filter((o) => legNetPremium(o) > 0).length / resolved.length : 0;
+
+  const closed = cycles.filter((c) => c.status === "closed" && (c.endDate ?? "").startsWith(ys));
+  const realizedPnL = closed.reduce((a, c) => a + c.realizedPnL, 0);
+  const avgDaysInTrade = closed.length ? closed.reduce((a, c) => a + c.daysHeld, 0) / closed.length : 0;
+  const bestCycle = closed.length
+    ? closed.reduce((a, c) => (c.annualizedReturn > a.annualizedReturn ? c : a))
+    : undefined;
+
+  const byTicker = new Map<string, number>();
+  const byMonth = new Map<string, number>();
+  for (const o of opts) {
+    byTicker.set(o.ticker, (byTicker.get(o.ticker) ?? 0) + legNetPremium(o));
+    byMonth.set(monthKey(o.openDate), (byMonth.get(monthKey(o.openDate)) ?? 0) + 1);
+  }
+  const topT = [...byTicker.entries()].sort((a, b) => b[1] - a[1])[0];
+  const busy = [...byMonth.entries()].sort((a, b) => b[1] - a[1])[0];
+
+  return {
+    year,
+    premium: round2(premium),
+    realizedPnL: round2(realizedPnL),
+    tradesCount: yearTrades.length,
+    cyclesClosed: closed.length,
+    winRate,
+    bestCycle: bestCycle ? { ticker: bestCycle.ticker, annualized: bestCycle.annualizedReturn } : undefined,
+    avgDaysInTrade: Math.round(avgDaysInTrade),
+    topTicker: topT ? { ticker: topT[0], premium: round2(topT[1]) } : undefined,
+    busiestMonth: busy?.[0],
+  };
 }
 
 // ---- misc helpers --------------------------------------------------------

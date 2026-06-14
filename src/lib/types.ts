@@ -29,6 +29,8 @@ export interface OptionTrade {
   closeCost?: number; // debit paid to buy-to-close (positive); 0 for expired/assigned
   delta?: number; // |delta| at open, 0..1 — optional, powers assignment risk
   cycleId?: string; // manual cycle override (otherwise auto-derived)
+  rolledToId?: string; // set on the closed leg of a roll → the new leg it became
+  rolledFromId?: string; // set on the new leg → the leg it was rolled from
   notes?: string;
 }
 
@@ -81,6 +83,17 @@ export interface Cycle {
   adjustedCostBasis?: number; // per share after premium, when holding shares
   annualizedReturn: number; // realized return on capital, annualized
   unrealizedPnL?: number; // mark-to-market on held shares, if a price is known
+}
+
+// "What if you'd just bought the shares at the strike and held?" — per cycle.
+export interface Benchmark {
+  entryPrice: number;
+  exitPrice: number;
+  shares: number; // notional shares the cycle's capital would have bought
+  buyHoldPnL: number;
+  wheelPnL: number; // realized + unrealized
+  edge: number; // wheelPnL − buyHoldPnL (positive = the wheel won)
+  exitIsLive: boolean; // exit uses a current price (vs. a realized disposal)
 }
 
 export type RiskLevel = "high" | "medium" | "low" | "safe";

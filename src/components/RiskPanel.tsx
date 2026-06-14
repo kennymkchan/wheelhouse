@@ -1,11 +1,19 @@
 "use client";
+import { useState } from "react";
 import { useWheelhouse } from "@/lib/store";
+import { OptionTrade } from "@/lib/types";
+import { breakeven } from "@/lib/engine";
 import { fmtDate, fmtMoney, fmtPct, fmtSignedPct } from "@/lib/format";
 import { Badge, Card, Empty, SectionTitle } from "./ui";
+import { RollModal } from "./RollModal";
 
 export function RiskPanel() {
-  const { risks, prices, setPrice, tickers, trades } = useWheelhouse();
+  const { risks, prices, setPrice, tickers, trades, updateTrade } = useWheelhouse();
+  const [rolling, setRolling] = useState<OptionTrade | null>(null);
   const openTickers = [...new Set(trades.filter((t) => t.type === "option" && t.outcome === "open").map((t) => t.ticker))];
+
+  const resolve = (o: OptionTrade, outcome: "expired" | "assigned") =>
+    updateTrade({ ...o, outcome, closeDate: o.expiry });
 
   return (
     <div className="space-y-6">
@@ -42,8 +50,10 @@ export function RiskPanel() {
                   <th className="px-3 py-2 text-right font-medium">Strike</th>
                   <th className="px-3 py-2 text-right font-medium">Price</th>
                   <th className="px-3 py-2 text-right font-medium">Moneyness</th>
+                  <th className="px-3 py-2 text-right font-medium">Breakeven</th>
                   <th className="px-3 py-2 text-right font-medium">P(assign)</th>
                   <th className="px-3 py-2 text-right font-medium">Risk</th>
+                  <th className="px-3 py-2 text-right font-medium">Resolve</th>
                 </tr>
               </thead>
               <tbody>
@@ -61,8 +71,19 @@ export function RiskPanel() {
                     <td className={`px-3 py-2 text-right nums ${r.inTheMoney ? "text-rose-400" : r.moneyness != null ? "text-emerald-400" : "text-muted"}`}>
                       {r.moneyness != null ? `${r.inTheMoney ? "ITM " : "OTM "}${fmtSignedPct(r.moneyness)}` : "—"}
                     </td>
+                    <td className="px-3 py-2 text-right nums text-muted" title={r.trade.kind === "put" ? "effective purchase price" : "effective sale price"}>
+                      {fmtMoney(breakeven(r.trade))}
+                    </td>
                     <td className="px-3 py-2 text-right nums">{r.probability != null ? fmtPct(r.probability, 0) : "—"}</td>
                     <td className="px-3 py-2 text-right"><Badge kind={r.level} /></td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap">
+                      <button onClick={() => resolve(r.trade, "expired")} title="Expired worthless"
+                        className="rounded px-1.5 py-1 text-xs text-muted hover:bg-emerald-500/20 hover:text-emerald-300">Exp</button>
+                      <button onClick={() => resolve(r.trade, "assigned")} title="Assigned"
+                        className="rounded px-1.5 py-1 text-xs text-muted hover:bg-sky-500/20 hover:text-sky-300">Asgn</button>
+                      <button onClick={() => setRolling(r.trade)} title="Roll the position"
+                        className="rounded px-1.5 py-1 text-xs text-muted hover:bg-violet-500/20 hover:text-violet-300">Roll</button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -70,6 +91,8 @@ export function RiskPanel() {
           </div>
         )}
       </Card>
+
+      {rolling && <RollModal option={rolling} onClose={() => setRolling(null)} />}
     </div>
   );
 }

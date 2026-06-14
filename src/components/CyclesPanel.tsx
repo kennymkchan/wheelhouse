@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { useWheelhouse } from "@/lib/store";
 import { Cycle, OptionTrade, Trade } from "@/lib/types";
+import { cycleBenchmark, profitIfCalled } from "@/lib/engine";
 import { fmtDate, fmtMoney, fmtNum } from "@/lib/format";
 import { Badge, Card, Empty, Money, Pct } from "./ui";
 
@@ -22,10 +23,12 @@ export function CyclesPanel() {
 }
 
 function CycleCard({ cycle }: { cycle: Cycle }) {
-  const { trades } = useWheelhouse();
+  const { trades, prices } = useWheelhouse();
   const [open, setOpen] = useState(false);
   const legs = cycle.tradeIds.map((id) => trades.find((t) => t.id === id)).filter(Boolean) as Trade[];
   const total = cycle.realizedPnL + (cycle.unrealizedPnL ?? 0);
+  const bench = cycleBenchmark(cycle, trades, prices);
+  const ifCalled = profitIfCalled(cycle, trades);
 
   return (
     <Card className="p-0 overflow-hidden">
@@ -58,6 +61,15 @@ function CycleCard({ cycle }: { cycle: Cycle }) {
             )}
           </div>
 
+          {ifCalled && (
+            <div className="mb-4 flex items-center justify-between rounded-lg bg-violet-500/10 px-3 py-2 text-sm ring-1 ring-inset ring-violet-500/20">
+              <span className="text-muted">If shares are called away at ${ifCalled.strike}</span>
+              <span className="nums font-semibold text-violet-200">cycle profit <Money value={ifCalled.pnl} sign /></span>
+            </div>
+          )}
+
+          {bench && <BenchmarkBar bench={bench} ticker={cycle.ticker} />}
+
           <div className="overflow-hidden rounded-lg border border-border">
             <table className="w-full text-sm">
               <tbody>
@@ -68,6 +80,34 @@ function CycleCard({ cycle }: { cycle: Cycle }) {
         </div>
       )}
     </Card>
+  );
+}
+
+function BenchmarkBar({ bench, ticker }: { bench: NonNullable<ReturnType<typeof cycleBenchmark>>; ticker: string }) {
+  const won = bench.edge >= 0;
+  return (
+    <div className="mb-4 rounded-lg bg-white/[0.03] p-3">
+      <div className="mb-2 flex items-center justify-between text-xs">
+        <span className="uppercase tracking-wide text-muted">Wheel vs. buy &amp; hold</span>
+        <span className="text-muted">
+          buy {ticker} @ {fmtMoney(bench.entryPrice)} → {fmtMoney(bench.exitPrice)}{bench.exitIsLive ? " (live)" : ""}
+        </span>
+      </div>
+      <div className="flex items-center gap-3 text-sm">
+        <div className="flex-1">
+          <div className="text-[10px] uppercase tracking-wide text-muted">Wheel</div>
+          <Money value={bench.wheelPnL} sign className="font-semibold" />
+        </div>
+        <div className="flex-1">
+          <div className="text-[10px] uppercase tracking-wide text-muted">Buy &amp; hold</div>
+          <Money value={bench.buyHoldPnL} sign className="font-semibold" />
+        </div>
+        <div className={`rounded-md px-2 py-1 text-right ${won ? "bg-emerald-500/15 text-emerald-300" : "bg-rose-500/15 text-rose-300"}`}>
+          <div className="text-[10px] uppercase tracking-wide opacity-80">Edge</div>
+          <span className="nums font-semibold">{won ? "+" : "−"}{fmtMoney(Math.abs(bench.edge), { cents: false })}</span>
+        </div>
+      </div>
+    </div>
   );
 }
 

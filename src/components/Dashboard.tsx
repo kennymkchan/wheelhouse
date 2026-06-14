@@ -14,7 +14,7 @@ function Tile({ label, value, sub, accent }: { label: string; value: React.React
 }
 
 export function Dashboard() {
-  const { kpis, monthlyPremium, cycles } = useWheelhouse();
+  const { kpis, monthlyPremium, cycles, edge } = useWheelhouse();
   const maxMonth = Math.max(1, ...monthlyPremium.map((m) => Math.abs(m.premium)));
   const recent = monthlyPremium.slice(-12);
 
@@ -60,6 +60,7 @@ export function Dashboard() {
             <Row label="Cycles completed" value={fmtNum(kpis.closedCycles)} />
             <Row label="Cycles in progress" value={fmtNum(kpis.activeCycles)} />
             <Row label="Best closed cycle" value={<BestCycle cycles={cycles} />} />
+            <Row label={`Edge vs. buy & hold (${edge.counted})`} value={edge.counted ? <Money value={edge.edge} sign /> : <span className="text-muted">add prices</span>} />
           </dl>
         </Card>
       </div>

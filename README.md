@@ -35,13 +35,24 @@ no broker connection. Everything is computed in your browser and saved to `local
 | | |
 |---|---|
 | 🔗 **Wheel-cycle linking** | Legs are grouped into cycles automatically by walking each ticker's timeline. A cycle runs from the first put you sell (or shares you buy) until you're flat again. |
+| ⚖️ **Wheel vs. buy-and-hold** | Every cycle shows what you'd have made just buying the shares at the strike and holding — so you can see whether the wheel is actually beating the stock. |
+| 🔁 **Roll tracking** | Roll an open put or call (buy-to-close + sell a new one) in a single action; the two legs stay one continuous position in the cycle. |
 | 📈 **Annualized return on capital** | Per-cycle return on the peak capital at risk, annualized — so a quick CSP and a long one are finally comparable. |
-| ⚠️ **Assignment-risk view** | Open short options ranked by probability of assignment, using your entered delta (or moneyness + days-to-expiry as a fallback). |
+| ⚠️ **Assignment-risk view** | Open short options ranked by probability of assignment (entered delta, or moneyness + days-to-expiry), with breakevens and one-click expire / assign / roll. |
+| 🎯 **Profit-if-called** | For shares you're holding under a covered call, see your exact cycle profit if they get called away. |
 | 🗓️ **Premium income calendar** | GitHub-style heatmap of credit collected day by day, plus monthly and yearly totals. |
+| ✨ **Wheel Wrapped** | A generated year-in-review card (premium, win rate, best cycle, top ticker) you can download as a PNG and share. |
 | ✍️ **Manual entry + CSV import** | Quick entry form, a documented generic CSV, and a best-effort Wealthsimple activity-export parser. |
 | 🔒 **Local-first** | No accounts, no servers, no telemetry. Export a JSON backup or CSV anytime. |
 
+A cycle, expanded — wheel-vs-buy-and-hold, profit-if-called, and the linked legs:
+
+![Wheel cycle with benchmark](docs/cycle-benchmark.png)
+
+Premium heatmap and the shareable Wheel Wrapped card:
+
 ![Premium heatmap](docs/premium.png)
+![Wheel Wrapped card](docs/wrapped.png)
 
 ## Quick start
 
@@ -80,8 +91,16 @@ sorts them per ticker, and walks the timeline:
   over the cycle.
 - **Annualized return** = realized P&L ÷ capital deployed × (365 ÷ days held).
 - **Adjusted cost basis** on shares you're holding = (share cost − net premium) ÷ shares.
+- **Rolls** momentarily go flat (buy-to-close, then sell-to-open). The engine bridges that
+  gap so a rolled position stays one cycle instead of splitting in two.
+- **Buy-and-hold benchmark** deploys the cycle's capital into the shares at the entry strike
+  and marks them to the realized exit (or your current price), then compares to the wheel.
 
-It's all pure functions, so it's easy to read and easy to test.
+It's all pure functions, so it's easy to read and easy to test:
+
+```bash
+npm test     # runs scripts/test-engine.ts — cycle linking, rolls, and wheel math
+```
 
 ## CSV import
 

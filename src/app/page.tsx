@@ -8,6 +8,7 @@ import { CyclesPanel } from "@/components/CyclesPanel";
 import { CalendarPanel } from "@/components/CalendarPanel";
 import { RiskPanel } from "@/components/RiskPanel";
 import { DataModal } from "@/components/DataModal";
+import { WrappedModal } from "@/components/WrappedModal";
 import { Button } from "@/components/ui";
 
 const TABS = [
@@ -23,6 +24,7 @@ export default function Home() {
   const { loaded, trades, replaceAll, clearAll, risks } = useWheelhouse();
   const [tab, setTab] = useState<TabId>("dashboard");
   const [dataOpen, setDataOpen] = useState(false);
+  const [wrappedOpen, setWrappedOpen] = useState(false);
   const atRisk = risks.filter((r) => r.level === "high").length;
 
   return (
@@ -36,6 +38,7 @@ export default function Home() {
           </div>
         </div>
         <div className="flex items-center gap-2">
+          {trades.length > 0 && <Button onClick={() => setWrappedOpen(true)}>✨ Wrapped</Button>}
           <Button onClick={() => setDataOpen(true)}>Import / Export</Button>
           {trades.length > 0 && (
             <Button variant="danger" onClick={() => { if (confirm("Erase all trades from this browser? Export a backup first if you want to keep them.")) clearAll(); }}>
@@ -77,6 +80,7 @@ export default function Home() {
       </footer>
 
       {dataOpen && <DataModal onClose={() => setDataOpen(false)} />}
+      {wrappedOpen && <WrappedModal onClose={() => setWrappedOpen(false)} />}
     </div>
   );
 }
